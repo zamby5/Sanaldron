@@ -401,6 +401,9 @@ html,body{height:100%;overflow:hidden;font-family:'Inter','Segoe UI','Noto Sans'
   max-width:calc(100vw - 340px)!important;
   text-align:left!important;
 }
+@media(max-width:380px){
+  #finalLabel.panel-open{display:none!important;}
+}
 @media(max-width:430px){
   #finalLabel.panel-open{display:none!important;}
 }
@@ -409,6 +412,7 @@ html,body{height:100%;overflow:hidden;font-family:'Inter','Segoe UI','Noto Sans'
 .how-step{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);align-items:flex-start}
 .how-step:last-child{border-bottom:none}
 .how-num{width:22px;height:22px;border-radius:50%;background:var(--em);color:#fff;font-size:9px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;font-family:'JetBrains Mono','Courier New',Courier,monospace}
+.how-body{}
 .how-title{font-size:12px;font-weight:700;color:var(--text);margin-bottom:2px;font-family:'Inter','Segoe UI','Noto Sans',Arial,'Helvetica Neue',sans-serif}
 .how-desc{font-size:10px;color:var(--muted);line-height:1.55;font-family:'Inter','Segoe UI','Noto Sans',Arial,'Helvetica Neue',sans-serif}
 .how-desc strong{color:var(--em);font-weight:600}
@@ -2010,89 +2014,6 @@ function closeTopo3D(){
 }
 
 window.topoData = null;
-/* ═══ DEM PRO: Hampel aykırı temizliği + Horn (3×3) eğim/bakı + parsel maskeli (zonal) istatistik ═══ */
-function _demMedian(a){var s=a.slice().sort(function(x,y){return x-y;}),n=s.length;return n?(n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2):NaN;}
-function _demClean(g){
-  var R=g.rows,C=g.cols,z=[],out=[],fixed=0,r,c;
-  for(r=0;r<R;r++){z[r]=[];for(c=0;c<C;c++){var v=g.grid[r]&&g.grid[r][c];z[r][c]=(typeof v==='number'&&isFinite(v)&&v>-500&&v<9000)?v:null;}}
-  for(r=0;r<R;r++)out[r]=z[r].slice();
-  for(r=0;r<R;r++)for(c=0;c<C;c++){
-    if(z[r][c]==null)continue;
-    var nb=[];
-    for(var dr=-1;dr<=1;dr++)for(var dc=-1;dc<=1;dc++){if(!dr&&!dc)continue;var rr=r+dr,cc=c+dc;if(rr>=0&&rr<R&&cc>=0&&cc<C&&z[rr][cc]!=null)nb.push(z[rr][cc]);}
-    if(nb.length<5)continue;
-    var med=_demMedian(nb),mad=_demMedian(nb.map(function(x){return Math.abs(x-med);}));
-    if(Math.abs(z[r][c]-med)>Math.max(3.5*1.4826*mad,15)){out[r][c]=med;fixed++;}
-  }
-  return {z:out,fixed:fixed};
-}
-function _demHorn(z,R,C,dx,dy){
-  var gx=[],gy=[],r,c;
-  for(r=0;r<R;r++){gx[r]=[];gy[r]=[];for(c=0;c<C;c++){gx[r][c]=null;gy[r][c]=null;}}
-  for(r=1;r<R-1;r++)for(c=1;c<C-1;c++){
-    var a=z[r+1][c-1],b=z[r+1][c],c2=z[r+1][c+1],d=z[r][c-1],f=z[r][c+1],g=z[r-1][c-1],h=z[r-1][c],i=z[r-1][c+1];
-    if(a==null||b==null||c2==null||d==null||f==null||g==null||h==null||i==null)continue;
-    gx[r][c]=((c2+2*f+i)-(a+2*d+g))/(8*dx);   // doğu +
-    gy[r][c]=((a+2*b+c2)-(g+2*h+i))/(8*dy);   // kuzey +
-  }
-  return {gx:gx,gy:gy};
-}
-function _demBilin(F,rlo,rhi,clo,chi,fr,fc){
-  fr=Math.max(rlo,Math.min(rhi,fr));fc=Math.max(clo,Math.min(chi,fc));
-  var r0=Math.min(rhi-1,Math.floor(fr)),c0=Math.min(chi-1,Math.floor(fc));
-  if(r0<rlo)r0=rlo;if(c0<clo)c0=clo;
-  var tr=fr-r0,tc=fc-c0,A=F[r0][c0],B=F[r0][c0+1],D=F[r0+1][c0],E=F[r0+1][c0+1];
-  var wa=(1-tr)*(1-tc),wb=(1-tr)*tc,wd=tr*(1-tc),we=tr*tc,ws=0,vs=0;
-  if(A!=null){ws+=wa;vs+=wa*A;}if(B!=null){ws+=wb;vs+=wb*B;}if(D!=null){ws+=wd;vs+=wd*D;}if(E!=null){ws+=we;vs+=we*E;}
-  return ws>0.3?vs/ws:null;   // eksik (nodata) köşeler varsa kalan köşelerle yeniden ağırlıklandır
-}
-function _demPip(x,y,ring){var ins=false;for(var i=0,j=ring.length-1;i<ring.length;j=i++){var xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))ins=!ins;}return ins;}
-function _demInPoly(x,y,g){
-  var polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
-  for(var k=0;k<polys.length;k++){var rs=polys[k];if(!rs||!rs[0]||!_demPip(x,y,rs[0]))continue;var hole=false;for(var h=1;h<rs.length;h++){if(_demPip(x,y,rs[h])){hole=true;break;}}if(!hole)return true;}
-  return false;
-}
-function _demPro(grid,geom){
-  var R=grid.rows,C=grid.cols;
-  if(!(R>=3&&C>=3))return null;
-  var lat0=grid.latStart,lng0=grid.lngStart,st=grid.step;
-  if(typeof lat0!=='number'||typeof lng0!=='number'||!(st>0))return null;
-  var dy=st*111320,dx=dy*Math.cos((lat0+st*(R-1)/2)*Math.PI/180);
-  var cl=_demClean(grid),H=_demHorn(cl.z,R,C,dx,dy);
-  var pts=[],method='pencere',cells=null,r,c;
-  if(geom&&(geom.type==='Polygon'||geom.type==='MultiPolygon')){
-    var all=_mpAllPts(geom);
-    if(all.length>=3){
-      var x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
-      all.forEach(function(q){if(q[0]<x0)x0=q[0];if(q[0]>x1)x1=q[0];if(q[1]<y0)y0=q[1];if(q[1]>y1)y1=q[1];});
-      var N=14;
-      for(var i=0;i<N;i++)for(var j=0;j<N;j++){var x=x0+(i+.5)/N*(x1-x0),y=y0+(j+.5)/N*(y1-y0);if(_demInPoly(x,y,geom))pts.push([x,y]);}
-      if(!pts.length)pts=[[(x0+x1)/2,(y0+y1)/2]];
-      method='parsel maskeli';
-      cells=0;
-      for(r=0;r<R;r++)for(c=0;c<C;c++){if(_demInPoly(lng0+c*st,lat0+r*st,geom))cells++;}
-    }
-  }
-  if(!pts.length){for(r=1;r<R-1;r++)for(c=1;c<C-1;c++)pts.push([lng0+c*st,lat0+r*st]);}
-  var sl=[],els=[],sx=0,sy=0;
-  pts.forEach(function(q){
-    var fr=(q[1]-lat0)/st,fc=(q[0]-lng0)/st;
-    var gxv=_demBilin(H.gx,1,R-2,1,C-2,fr,fc),gyv=_demBilin(H.gy,1,R-2,1,C-2,fr,fc),zv=_demBilin(cl.z,0,R-1,0,C-1,fr,fc);
-    if(gxv==null||gyv==null)return;
-    sl.push(100*Math.sqrt(gxv*gxv+gyv*gyv));sx+=gxv;sy+=gyv;
-    if(zv!=null)els.push(zv);
-  });
-  if(!sl.length)return null;
-  var srt=sl.slice().sort(function(a,b){return a-b;}),n=sl.length;
-  var mean=sl.reduce(function(a,b){return a+b;},0)/n;
-  var p90=srt[Math.min(n-1,Math.round(0.9*(n-1)))];
-  var mx=sx/n,my=sy/n,flat=100*Math.sqrt(mx*mx+my*my)<0.5;
-  var az=(Math.atan2(-mx,-my)*180/Math.PI+360)%360;
-  var dirs=['K','KD','D','GD','G','GB','B','KB'];
-  return {mean:mean,median:_demMedian(sl),p90:p90,max:srt[n-1],n:n,cells:cells,method:method,fixed:cl.fixed,
-    minEl:els.length?Math.min.apply(null,els):null,maxEl:els.length?Math.max.apply(null,els):null,
-    aspect:flat?'Düz':dirs[Math.round(az/45)%8],azDeg:az};
-}
 function analyzeTopography(grid, parcel){
   try{
     var hasGrid = grid && grid.grid && grid.rows>0 && grid.cols>0
@@ -2123,10 +2044,6 @@ function analyzeTopography(grid, parcel){
     var slopeVal=gradCount>0?Math.round(gradSum/gradCount*10)/10:0;
     // Eğim derece = atan(slope%/100) * 180/PI
     var slopeDeg=Math.round(Math.atan(slopeVal/100)*180/Math.PI*10)/10;
-    // ★ Horn + Hampel + parsel maskeli zonal istatistik (başarısızsa yukarıdaki eski hesap geçerli kalır)
-    var _pro=null;
-    try{_pro=_demPro(grid,parcel&&parcel.feature&&parcel.feature.geometry);}catch(eP){_pro=null;}
-    if(_pro){slopeVal=Math.round(_pro.mean*10)/10;slopeDeg=Math.round(Math.atan(slopeVal/100)*180/Math.PI*10)/10;}
 
     // Bakı: merkezden N-S ve E-W gradientine bak
     var aspectVal='—';
@@ -2140,7 +2057,6 @@ function analyzeTopography(grid, parcel){
       var dirs=['K','KD','D','GD','G','GB','B','KB'];
       aspectVal=dirs[Math.round(((az+360)%360)/45)%8];
     }catch(e3){}
-    if(_pro&&_pro.aspect) aspectVal=_pro.aspect;
 
     // İnşaat uygunluğu
     var consuitText,consuitIcon;
@@ -2171,10 +2087,6 @@ function analyzeTopography(grid, parcel){
     var windowM=Math.round((grid.step||0.001)*111320*(grid.rows-1));
 
     var topoObj={minEl:minEl,maxEl:maxEl,dh:dh,slope:slopeVal,slopeDeg:slopeDeg,
-      slopeMethod:_pro?('Horn 3×3 · '+_pro.method):'ortalama fark (yedek)',
-      slopeMed:_pro?Math.round(_pro.median*10)/10:null,slopeP90:_pro?Math.round(_pro.p90*10)/10:null,slopeMax:_pro?Math.round(_pro.max*10)/10:null,
-      zonalN:_pro?_pro.n:null,zonalCells:_pro?_pro.cells:null,outliersFixed:_pro?_pro.fixed:0,
-      zonalMinEl:(_pro&&_pro.minEl!=null)?Math.round(_pro.minEl):null,zonalMaxEl:(_pro&&_pro.maxEl!=null)?Math.round(_pro.maxEl):null,
       terrain:terrainType,aspect:aspectVal,consuit:consuitText,consuitIcon:consuitIcon,
       drain:drainText,excavation:exText,windowM:windowM,
       source:((parcel&&parcel.realTopoData&&parcel.realTopoData.srcName)||'Open-Meteo DEM')+' (~90 m çözünürlük)'};
@@ -2185,7 +2097,6 @@ function analyzeTopography(grid, parcel){
       parcel.topo.slope=slopeVal;
       parcel.topo.slopeDeg=slopeDeg;
       parcel.topo.aspect=aspectVal;
-      if(_pro){parcel.topo.slopeP90=topoObj.slopeP90;parcel.topo.slopeMax=topoObj.slopeMax;parcel.topo.slopeMethod=topoObj.slopeMethod;}
       parcel.topo.terrain=terrainType;
       // Rakım: grid merkez hücresi (yoksa min-max ortalaması). PDF/CSV/not satırları p.topo.elev okuyor.
       var _ctr=parcel.realTopoData&&parcel.realTopoData.center;
@@ -2209,8 +2120,7 @@ function analyzeTopography(grid, parcel){
     var detailEl=document.getElementById('ta-detail');
     if(detailEl) detailEl.innerHTML=
       '<div class="ta-detail-row"><span>Hafriyat</span><span>'+exText+'</span></div>'+
-      '<div class="ta-detail-row"><span>Drenaj</span><span>'+drainText+'</span></div>'+
-      (_pro?'<div class="ta-detail-row"><span>Eğim yöntemi</span><span>'+topoObj.slopeMethod+' (örnek n='+_pro.n+(_pro.cells!=null?', parsel içi DEM noktası='+_pro.cells:'')+') · Med %'+topoObj.slopeMed+' · P90 %'+topoObj.slopeP90+' · Maks %'+topoObj.slopeMax+(_pro.fixed?' · '+_pro.fixed+' aykırı düzeltildi':'')+'</span></div>':'');
+      '<div class="ta-detail-row"><span>Drenaj</span><span>'+drainText+'</span></div>';
     box.style.display='block';
 
     var topoBodyEl=document.getElementById('topoBody');
@@ -2229,7 +2139,7 @@ async function fetchTopo3DGrid(p, _fromPanel){
     try{
       var bcoords=[];
       if(p.feature.geometry.type==='Polygon') bcoords=p.feature.geometry.coordinates[0];
-      else if(p.feature.geometry.type==='MultiPolygon') bcoords=_mpAllPts(p.feature.geometry);
+      else if(p.feature.geometry.type==='MultiPolygon') bcoords=p.feature.geometry.coordinates[0][0];
       bcoords.forEach(function(co){
         bbox.minLat=Math.min(bbox.minLat,co[1]);bbox.maxLat=Math.max(bbox.maxLat,co[1]);
         bbox.minLng=Math.min(bbox.minLng,co[0]);bbox.maxLng=Math.max(bbox.maxLng,co[0]);
@@ -2458,7 +2368,7 @@ function draw3DTerrainMesh(cv){
       var fc=[];
       var geom=p.feature.geometry;
       var ring=geom.type==='Polygon'?geom.coordinates[0]:
-               geom.type==='MultiPolygon'?_mpMainRing(geom):[];
+               geom.type==='MultiPolygon'?geom.coordinates[0][0]:[];
       ring.forEach(function(pt){
         var lat=pt[1],lng=pt[0];
         var nr=(lat-g.latStart)/(g.step);
@@ -2918,7 +2828,7 @@ function distToParcel(p,lat,lon){
   try{
     var coords=[];
     if(p.feature.geometry.type==='Polygon') coords=p.feature.geometry.coordinates[0];
-    else if(p.feature.geometry.type==='MultiPolygon') coords=_mpAllPts(p.feature.geometry);
+    else if(p.feature.geometry.type==='MultiPolygon') coords=p.feature.geometry.coordinates[0][0];
     if(!coords||!coords.length) return null;
     var minD=Infinity;
     coords.forEach(function(pt){
@@ -3223,6 +3133,8 @@ function startOrbit(){
 
 // ── Drone physics engine — wraps orbitStep with inertia+wind ──
 // _phys: {latV, lngV, zoomV, windLat, windLng, windTimer, gustIntensity}
+var _orbitPhysTarget={lat:null,lng:null,zoom:null}; // target from pure orbit math
+var _orbitPhysCurrent={lat:null,lng:null,zoom:null}; // smoothed position
 
 function orbitStepPhysics(phys){
   var totalSteps=ORBIT_PHASES.reduce(function(s,ph){return s+ph[3];},0);
@@ -3762,7 +3674,7 @@ async function runAI(){
     if(iar&&iat){iar.style.display='block';iat.innerHTML=html;}
   }catch(e){
     timer.classList.remove('on');
-    res.innerHTML='<span style="color:var(--red)">Hata: '+esc(e.message)+'</span>';
+    res.innerHTML='<span style="color:var(--red)">Hata: '+e.message+'</span>';
     res.classList.add('on');
   }
 }
@@ -3855,7 +3767,7 @@ async function doPDF(){
       var lngMn=bounds2.getWest()-lngRng*pad2,lngMx=bounds2.getEast()+lngRng*pad2;
       function g2m(lng,lat){return{x:mx+1.5+(lng-lngMn)/(lngMx-lngMn)*(mw-3),y:my+mh-1.5-(lat-latMn)/(latMx-latMn)*(mh-3)};}
       var _geom4=p.feature.geometry;
-      var _cds4=_geom4.type==='Polygon'?_geom4.coordinates[0]:_geom4.type==='MultiPolygon'?_mpMainRing(_geom4):[];
+      var _cds4=_geom4.type==='Polygon'?_geom4.coordinates[0]:_geom4.type==='MultiPolygon'?_geom4.coordinates[0][0]:[];
       if(_cds4.length>2){
         doc.setDrawColor(170,255,0);doc.setLineWidth(0.9);
         for(var _ii=0;_ii<_cds4.length-1;_ii++){var _pp1=g2m(_cds4[_ii][0],_cds4[_ii][1]),_pp2=g2m(_cds4[_ii+1][0],_cds4[_ii+1][1]);doc.line(_pp1.x,_pp1.y,_pp2.x,_pp2.y);}
@@ -3986,7 +3898,7 @@ async function doPDF(){
     ].forEach(function(r){if(r[1]&&r[1]!=='—') y=dataRow(r[0],r[1],y);});
     try{
       var _c5=[];var _g5=p.feature.geometry;
-      if(_g5.type==='Polygon') _c5=_g5.coordinates[0]; else if(_g5.type==='MultiPolygon') _c5=_mpMainRing(_g5);
+      if(_g5.type==='Polygon') _c5=_g5.coordinates[0]; else if(_g5.type==='MultiPolygon') _c5=_g5.coordinates[0][0];
       if(_c5.length>1){
         var _dT={N:0,S:0,E:0,W:0},_dL={N:'Kuzey Cephesi',S:'Güney Cephesi',E:'Doğu Cephesi',W:'Batı Cephesi'},_tP=0;
         _c5.slice(0,-1).forEach(function(a,i){var b=_c5[i+1]||_c5[0];var d=haversine(a[1],a[0],b[1],b[0]);_tP+=d;var brg=((Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI)%360+360)%360;_dT[brg>=315||brg<45?'N':brg<135?'E':brg<225?'S':'W']+=d;});
@@ -4220,10 +4132,6 @@ async function doPDF(){
 }
 
 // ═══ EXPORT ════════════════════════════════════════════════
-/* KML: Polygon + MultiPolygon, iç halkalar (delikler) dahil */
-function _kmlRing(r){return (r||[]).map(function(c){return c[0]+','+c[1]+',0';}).join(' ');}
-function _kmlPoly(rings){if(!rings||!rings.length)return '';var t='<Polygon><outerBoundaryIs><LinearRing><coordinates>'+_kmlRing(rings[0])+'</coordinates></LinearRing></outerBoundaryIs>';for(var i=1;i<rings.length;i++)t+='<innerBoundaryIs><LinearRing><coordinates>'+_kmlRing(rings[i])+'</coordinates></LinearRing></innerBoundaryIs>';return t+'</Polygon>';}
-function _kmlGeom(g){if(!g)return '';if(g.type==='Polygon')return _kmlPoly(g.coordinates);if(g.type==='MultiPolygon'){var ps=g.coordinates.map(_kmlPoly).filter(Boolean);return ps.length>1?'<MultiGeometry>'+ps.join('')+'</MultiGeometry>':(ps[0]||'');}return '';}
 function doExport(fmt2){
   if(!parcels.length){ntf('⚠ Parsel yükleyin','err');return;}
   var fc={type:'FeatureCollection',features:parcels.map(function(x){return x.feature;})};
@@ -4233,9 +4141,8 @@ function doExport(fmt2){
   } else if(fmt2==='kml'){
     var k='<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>';
     parcels.forEach(function(pr){
-      var _gk=_kmlGeom(pr.feature&&pr.feature.geometry);
-      if(!_gk) return;
-      k+='<Placemark><name>Ada '+esc(pr.ada)+'/P'+esc(pr.parsel)+'</name>'+_gk+'</Placemark>';
+      var coords=(pr.feature.geometry&&pr.feature.geometry.coordinates&&pr.feature.geometry.coordinates[0]||[]).map(function(c2){return c2[0]+','+c2[1]+',0';}).join(' ');
+      k+='<Placemark><name>Ada '+pr.ada+'/P'+pr.parsel+'</name><Polygon><outerBoundaryIs><LinearRing><coordinates>'+coords+'</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>';
     });
     k+='</Document></kml>';
     content=k;filename='parsel.kml';type='application/vnd.google-earth.kml+xml';
@@ -4328,10 +4235,6 @@ function ntf(msg,type){
   ntfTimer=setTimeout(function(){el.classList.remove('show');},3200);
 }
 
-/* MultiPolygon yardımcıları: tüm dış halkalar / en büyük dış halka / tüm noktalar */
-function _mpRings(g){return g.type==='Polygon'?[g.coordinates[0]]:g.type==='MultiPolygon'?g.coordinates.map(function(r){return r[0];}):[];}
-function _mpMainRing(g){var best=null,ba=-1;_mpRings(g).forEach(function(r){if(!r||r.length<3)return;var a=0;for(var i=0;i<r.length-1;i++)a+=r[i][0]*r[i+1][1]-r[i+1][0]*r[i][1];a=Math.abs(a);if(a>ba){ba=a;best=r;}});return best||[];}
-function _mpAllPts(g){var o=[];_mpRings(g).forEach(function(r){if(r)r.forEach(function(c){o.push(c);});});return o;}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
 function _srcHtml(a){return (a||[]).slice(0,4).map(function(s){return /^https?:\/\//.test(s.url)?'<br>• <a href="'+esc(s.url)+'" target="_blank" rel="noopener">'+esc(s.title||s.url)+'</a>':'';}).join('');}
 function fmt(n){
@@ -4412,6 +4315,15 @@ var CIN_TOD = {
   noon:   {sky:'rgba(200,230,255,.10)', amb:'rgba(255,255,255,.06)', shadow:'rgba(0,30,60,.18)',    label:'ÖĞLE'},
   dusk:   {sky:'rgba(180,80,150,.20)',  amb:'rgba(220,120,80,.14)',  shadow:'rgba(60,20,80,.30)',   label:'ALACAKARANLIK'},
   night:  {sky:'rgba(10,20,60,.42)',    amb:'rgba(20,40,120,.18)',   shadow:'rgba(0,0,30,.50)',     label:'GECE'}
+};
+
+// ── Colour grade LUT matrices per TOD ──────────────────────
+var CIN_GRADE = {
+  dawn:   [1.08,0.04,0.02, 0.01,1.05,0.03, 0.00,0.02,0.98],
+  golden: [1.12,0.06,0.00, 0.02,1.04,0.01, -0.02,0.01,0.96],
+  noon:   [1.02,0.00,0.00, 0.00,1.02,0.00,  0.00,0.00,1.05],
+  dusk:   [1.08,0.02,0.04, 0.01,0.98,0.04,  0.02,0.04,1.10],
+  night:  [0.88,0.01,0.05, 0.00,0.90,0.06,  0.04,0.06,1.18]
 };
 
 // ── Bezier path generators ──────────────────────────────────
@@ -4909,11 +4821,11 @@ function startCinRec(){
     var srcW=mapEl.offsetWidth||window.innerWidth;
     var srcH=mapEl.offsetHeight||(window.innerHeight-108);
     // ═══════════════════════════════════════════════════════
-    // 4K/8K TUVAL — CIN Sinematik Kayıt Canvas (NOT: html2canvas yakalaması en fazla 2× ekran çözünürlüğündedir;
-    // tuval boyutu çıktı dosyasının çerçeve boyutudur, kaynak detay seviyesi değil — yani 8K'ya ölçeklenir)
+    // 8K ÇÖZÜNÜRLÜK — CIN Sinematik Kayıt Canvas
     // Ekran çözünürlüğünden bağımsız olarak canvas sanal olarak
     // 7680×4320 (8K) boyutuna yükseltilir. captureStream bu
     // canvas'tan akış alır; MediaRecorder 100 Mbps ham veriyle yazar.
+    // Donanım yetersizse tarayıcı sessizce ölçekler (graceful).
     // Boyutlar her zaman çift sayı olmalıdır (VP9 codec şartı).
     // ═══════════════════════════════════════════════════════
     var _cinMob = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || Math.min(screen.width,screen.height)<=900;
@@ -4931,7 +4843,7 @@ function startCinRec(){
 
     // ═══════════════════════════════════════════════════════
     // ADIM 1 — MediaRecorder Kalite Artışı (CIN Sinematik Kayıt)
-    // VP9 codec + yüksek bitrate (mobil 30 · zayıf masaüstü 50 · masaüstü 100 Mbps) → 4K/8K çekim.
+    // 40 Mbps + VP9 codec → sinematik 4K çekim kalitesi.
     // Fallback zinciri: VP9 → sup.mime → webm+bitrate → varsayılan.
     // Her durumda uygulama çalışmaya devam eder (graceful degradation).
     // ═══════════════════════════════════════════════════════
@@ -5005,7 +4917,7 @@ function startCinRec(){
     }
     cinCapRAF=requestAnimationFrame(cinCapture);
     document.getElementById('chRecRow').style.display='flex';
-    ntf('⏺ Sinematik kayıt başladı · '+W+'×'+H+' tuval (kaynak ≤2× ekran)','info');
+    ntf('⏺ 4K Sinematik kayıt başladı','info');
   },600);
 }
 
@@ -5118,7 +5030,7 @@ window.addEventListener('resize',function(){
     </div>
     <div class="m-body">
       <div class="m-hint" style="background:rgba(124,58,237,.07);border:1px solid rgba(124,58,237,.2);color:#5b21b6">
-        <strong>🎬 Sinematik Engine:</strong> 60fps · Motion Blur · Atmosferik Sis · Dinamik Işık · Geniş Açı Lens · Yüksek çözünürlüklü tuval (4K/8K)
+        <strong>🎬 Sinematik Engine:</strong> 60fps · Motion Blur · Atmosferik Sis · Dinamik Işık · Geniş Açı Lens · 4K Export
       </div>
 
       <div class="cin-setting-row">
@@ -5169,7 +5081,7 @@ window.addEventListener('resize',function(){
       <div class="m-foot">
         <button class="hbtn hbtn-ghost" onclick="closeModal('cinMov')">Kapat</button>
         <button class="hbtn hbtn-ghost" style="background:rgba(124,58,237,.08);color:#7c3aed;border-color:rgba(124,58,237,.3)" onclick="startCinematic();closeModal('cinMov')">▶ Önizle</button>
-        <button class="hbtn" style="background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;border:none" onclick="startCinRec();closeModal('cinMov')">⏺ Kaydet</button>
+        <button class="hbtn" style="background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;border:none" onclick="startCinRec();closeModal('cinMov')">⏺ Kaydet 4K</button>
       </div>
     </div>
   </div>
@@ -5249,7 +5161,7 @@ window.addEventListener('resize',function(){
         <div class="hlp-step"><div class="hlp-step-n">4</div><div><strong>Veri Al:</strong> Parsel seçince topografya, hava durumu ve POI verileri otomatik çekilir. Detay paneli için 📋 Detay butonuna bas.</div></div>
         <div class="hlp-step"><div class="hlp-step-n">5</div><div><strong>AI Analiz:</strong> ⚙ Ayarlar → Worker URL veya Groq Key gir → 🤖 AI butonuna tıkla → Analiz türü seç → <em>Analiz Et.</em></div></div>
         <div class="hlp-step"><div class="hlp-step-n">6</div><div><strong>PDF İndir:</strong> 📄 PDF butonuna bas. Harita yüklenene kadar 3-4 sn bekler, ardından otomatik indirir.</div></div>
-        <div class="hlp-step"><div class="hlp-step-n">7</div><div><strong>Sinematik:</strong> 🎬 Sinematik → ayarları yap → Önizle veya Kaydet (tuval boyutu cihaza göre 4K/8K).</div></div>
+        <div class="hlp-step"><div class="hlp-step-n">7</div><div><strong>Sinematik:</strong> 🎬 Sinematik → ayarları yap → Önizle veya 4K Kaydet.</div></div>
         <div class="hlp-step"><div class="hlp-step-n">8</div><div><strong>Video Kayıt:</strong> Haritadaki ⏺ butonu → tam ekran temiz kayıt (kalite butonuyla EKRAN / 9:16 / SİNEMA). Uçuş bitince ya da <em>■ Kaydı Durdur</em> ile biter; son karede Ada / Parsel bilgisi parselin altında sabit görünür. <em>SV</em> butonuyla videonun sonuna Street View eklenir (KLİP veya CANLI).</div></div>
       </div>
     </div>
@@ -5325,6 +5237,7 @@ var CIN_MINI_MAP_ON = false;
 var _cinMiniRaf = null;
 
 // Patch cinLoop to support pause + speed
+var _cinLoopOrig = null;
 
 function cinTogglePlay(){
   CIN_PAUSED = !CIN_PAUSED;
@@ -5384,7 +5297,7 @@ function cinDrawMiniMap(){
     function mm2px(lng,lat){return{x:(lng-lngMn)/(lngMx-lngMn)*W2, y:H2-(lat-latMn)/(latMx-latMn)*H2};}
     // Draw parcel
     var geom=p.feature.geometry;
-    var ring=geom.type==='Polygon'?geom.coordinates[0]:geom.type==='MultiPolygon'?_mpMainRing(geom):[];
+    var ring=geom.type==='Polygon'?geom.coordinates[0]:geom.type==='MultiPolygon'?geom.coordinates[0][0]:[];
     if(ring.length>2){
       ctx.beginPath();ring.forEach(function(pt,i){var px=mm2px(pt[0],pt[1]);i===0?ctx.moveTo(px.x,px.y):ctx.lineTo(px.x,px.y);});ctx.closePath();
       ctx.fillStyle='rgba(52,211,153,0.35)';ctx.fill();
@@ -6832,6 +6745,8 @@ function tplC01(x){ return x<0?0:x>1?1:x; }
 function tplClamp(x,a,b){ return x<a?a:x>b?b:x; }
 function tplEaseIO(x){ x=tplC01(x); return 0.5-0.5*Math.cos(Math.PI*x); }
 function tplEaseO(x){ x=tplC01(x); return 1-Math.pow(1-x,3); }
+function tplEaseO2(x){ x=tplC01(x); return 1-(1-x)*(1-x); }
+function tplLin(x){ return tplC01(x); }
 function tplEaseBack(x){ x=tplC01(x); var c1=1.70158,c3=c1+1; return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2); }
 function tplKm(m){
   if(!(m>=0)) return '';
@@ -8497,24 +8412,6 @@ DP.report=function(){var p=DP.cur();if(!p){ntf('⚠ Parsel yükleyin','err');ret
     n.innerHTML='<span class="bb-ico">🏔</span><span class="bb-lbl">3B</span>';bar.parentNode.insertBefore(n,bar);}
 })();
 </script>
-<script id="imar-3d-link">
-/* İmar / 3B Bina köprüsü: seçili parseli imar-3d.html'e aktarır. imar-3d.html, imar-3d.js, dp-3d.js ve dp-3d.css aynı klasörde olmalı.
-   İmar değerleri aktarılmaz; kullanıcı modülde girip onaylar. */
-(function(){
-  function openImar(){
-    var p=window.DP&&DP.cur&&DP.cur();if(!p||!p.feature){ntf('⚠ Önce parsel yükleyin','err');return;}
-    try{
-      localStorage.setItem('imar3d.handoff',JSON.stringify({t:Date.now(),parselId:p.id,halkalar:p.feature,imar:null,
-        topo:p.topo?{slope:p.topo.slope,aspect:p.topo.aspect}:null}));
-    }catch(e){ntf('⚠ İmar aktarımı başarısız (depolama dolu olabilir): '+e.message,'err');return;}
-    if(!window.open('imar-3d.html','_blank'))location.href='imar-3d.html';
-  }
-  window.openImar3D=openImar;
-  var bar=document.querySelector('button.bb[onclick^="showExport"]');
-  if(bar){var n=document.createElement('button');n.className='bb';n.setAttribute('onclick','openImar3D()');
-    n.innerHTML='<span class="bb-ico">🏗</span><span class="bb-lbl">İmar</span>';bar.parentNode.insertBefore(n,bar);}
-})();
-</script>
 <script id="dp-pdf-module">
 /* DP-PDF: HTML şablon tabanlı PDF (html2canvas → jsPDF A4) + Groq JSON analiz (iki ayrı bölüm).
    Eski jsPDF/transliterasyon motoru doPDFLegacy olarak yedekte. Türkçe karakterlere dokunulmaz. */
@@ -8657,155 +8554,6 @@ window.doPDF=async function(){
       if(i)doc.addPage();doc.addImage(cv.toDataURL('image/jpeg',.92),'JPEG',0,0,210,297);}
     host.remove();doc.save('DroneParsel_Ada'+p.ada+'_Parsel'+p.parsel+'.pdf');ntf('✓ PDF indirildi');
   }catch(e){var h=document.querySelector('.dpp');if(h)h.remove();ntf('⚠ PDF oluşturulamadı: '+e.message,'err');}
-};
-})();
-</script>
-<script id="imar-pdf-addon">
-/* İmar PDF eki (yalnızca ekleme): imar-3d.html sonucu (IndexedDB 'imar3d') varsa mevcut PDF'in sonuna 3 sayfa ekler.
-   Sonuç yoksa doPDF hiç değişmez. Belge görseli PDF'e gömülmez. Yakalama/sayfa üretimi başarısızsa PDF yine üretilir. */
-(function(){
-'use strict';
-var o=window.doPDF;if(typeof o!=='function')return;
-var IB='Örnek yapılaşma simülasyonudur. Bağlayıcı değildir; resmî imar durumu belgesi esastır.';
-function fm(v,d){if(v==null||isNaN(v))return '—';return (Math.round(v*Math.pow(10,d==null?1:d))/Math.pow(10,d==null?1:d)).toString().replace('.',',');}
-function readRec(id){return new Promise(function(ok){try{var rq=indexedDB.open('imar3d',1);
-  rq.onupgradeneeded=function(){if(!rq.result.objectStoreNames.contains('sonuc'))rq.result.createObjectStore('sonuc');};
-  rq.onerror=function(){ok(null);};
-  rq.onsuccess=function(){var db=rq.result;try{if(!db.objectStoreNames.contains('sonuc')){db.close();ok(null);return;}
-    var g=db.transaction('sonuc','readonly').objectStore('sonuc').get(id);g.onsuccess=function(){db.close();ok(g.result||null);};g.onerror=function(){db.close();ok(null);};}catch(e){ok(null);}};
-  }catch(e){ok(null);}});}
-var CSS='.ip{width:794px;height:1123px;box-sizing:border-box;padding:40px 44px;background:#fff;color:#0d2247;font:13px Nunito,Arial,sans-serif;position:relative;overflow:hidden}'+
- '.ip h1{margin:0 0 4px;font-size:22px;color:#0d2247;border-bottom:3px solid #b8932a;padding-bottom:6px}.ip h2{font-size:15px;margin:16px 0 6px;color:#0d2247}'+
- '.ip table{width:100%;border-collapse:collapse;font-size:12px}.ip th{width:34%;text-align:left;background:#f1f5f9;padding:5px 8px;border:1px solid #e2e8f0}.ip td{padding:5px 8px;border:1px solid #e2e8f0}'+
- '.ip .r{display:inline-block;padding:1px 7px;border-radius:9px;font-size:10px;font-weight:800;color:#fff;background:#065f46;margin-left:6px}.ip .r.v{background:#92400e}'+
- '.ip .ft{position:absolute;left:44px;right:44px;bottom:26px;border-top:2px solid #b8932a;padding-top:6px;font-size:10.5px;color:#92400e;font-weight:700}'+
- '.ip .gd{display:grid;gap:8px}.ip .gd img{width:100%;display:block;border:1px solid #cbd5e1}.ip .gd span{font-size:10.5px;color:#475569}.ip p.n{font-size:11px;color:#92400e;margin:4px 0}';
-function badge(src,varsayim){return varsayim?'<span class="r v">VARSAYIM ⚠</span>':'<span class="r">'+(src==='belge'?'belge ✅':'elle ✎')+'</span>';}
-function row(k,v,u,src,vars){return '<tr><th>'+esc(k)+'</th><td>'+(v==null||v===''?'—':esc(fm(v,2))+(u?' '+esc(u):''))+(v==null||v===''?'':badge(src,vars))+'</td></tr>';}
-function ft(rec,n){var b=rec.veri.belge||{};return '<div class="ft">'+esc(IB)+(b.tarih?' · Belge tarihi: '+esc(b.tarih):'')+' · İmar eki '+n+'/3</div>';}
-function pages(rec){var v=rec.veri,x=v.vals,h=v.hesap,b=v.belge||{},src=v.kaynak,i,
-  d=new Date(rec.t).toLocaleDateString('tr-TR'),hd='<div style="font-size:11px;color:#64748b">TURYAP QUEEN · İMAR EKİ · Yakalama: '+esc(d)+'</div>';
-  var p1='<div class="ip">'+hd+'<h1>İmar Durumu ve Yapılaşma Koşulları</h1>'+
-   '<h2>Belge Kimliği</h2><table><tr><th>Belge türü</th><td>'+esc(b.tur||'—')+'</td></tr><tr><th>Belediye</th><td>'+esc(b.belediye||'—')+'</td></tr><tr><th>Belge no</th><td>'+esc(b.no||'—')+'</td></tr><tr><th>Belge tarihi</th><td>'+esc(b.tarih||'—')+'</td></tr></table>'+
-   '<h2>Yapılaşma Koşulları</h2><table>'+row('TAKS',x.taks,'',src)+row('KAKS (Emsal)',x.kaks,'',src)+row('Hmax',x.hmax,'m',src)+row('Kat adedi (belge)',x.katAdedi,'',src)+row('Kat yüksekliği',x.katYuksekligi!=null?x.katYuksekligi:3,'m',src,x.katYuksekligi==null)+
-   row('Ön çekme',x.cekme.on,'m',src)+row('Arka çekme',x.cekme.arka,'m',src)+row('Sağ yan çekme',x.cekme.sag,'m',src)+row('Sol yan çekme',x.cekme.sol,'m',src)+'<tr><th>Yola cephe kenarı</th><td>Kenar '+esc(v.yolKenar)+'</td></tr></table>'+
-   '<h2>Hesaplanan Değerler (simülasyon)</h2><table>'+'<tr><th>Parsel alanı</th><td>'+fm(h.parselAlan)+' m²</td></tr><tr><th>Çekme sonrası yapılaşma alanı</th><td>'+fm(h.cekmeAlan)+' m²</td></tr><tr><th>Yerleşen taban</th><td>'+fm(h.tabanW)+' × '+fm(h.tabanD)+' = '+fm(h.taban)+' m²</td></tr><tr><th>Kat sayısı / yükseklik</th><td>'+esc(v.kat)+' kat / '+fm(h.yukseklik)+' m</td></tr><tr><th>Toplam inşaat alanı</th><td>'+fm(h.toplam)+' m²</td></tr></table>'+
-   '<h2>Hesap Adımları</h2><div style="font-size:11.5px;line-height:1.55">'+(v.adimlar||[]).map(esc).join('<br>')+'</div>'+
-   ((v.uyarilar&&v.uyarilar.length)?'<h2>Uyarılar</h2>'+v.uyarilar.map(function(w){return '<p class="n">⚠ '+esc(w)+'</p>';}).join(''):'')+
-   '<p class="n">Kot belgede yok; DEM ≈90 m çözünürlüklü olduğundan kot kullanılmadı, zemin düz kabul edildi.</p>'+ft(rec,1)+'</div>';
-  var g=rec.gorseller.slice(0,6),p2='<div class="ip">'+hd+'<h1>3B Bina Oturumu</h1><div class="gd" style="grid-template-columns:1fr 1fr;margin-top:10px">'+
-   g.map(function(a){return '<div><img src="'+a.u+'"><span>'+esc(a.ad)+'</span></div>';}).join('')+'</div>'+ft(rec,2)+'</div>';
-  var s=(rec.serit||[]).slice(0,8),p3=s.length?'<div class="ip">'+hd+'<h1>360° Çevre</h1><div class="gd" style="grid-template-columns:1fr 1fr;margin-top:10px">'+
-   s.map(function(a){return '<div><img src="'+a.u+'"><span>Bakış yönü '+esc(a.ad)+'</span></div>';}).join('')+'</div>'+ft(rec,3)+'</div>':'';
-  return [p1,p2,p3].filter(Boolean);}
-async function render(rec){var host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;z-index:-1';
-  host.innerHTML='<style>'+CSS+'</style>'+pages(rec).join('');document.body.appendChild(host);
-  try{if(document.fonts&&document.fonts.ready)await document.fonts.ready;
-    var els=host.querySelectorAll('.ip'),out=[],i,cv;
-    for(i=0;i<els.length;i++){cv=await html2canvas(els[i],{scale:2,useCORS:true,backgroundColor:'#ffffff',logging:false});out.push(cv.toDataURL('image/jpeg',.9));}
-    return out;}finally{host.remove();}}
-window.doPDF=async function(){
-  var self=this,args=arguments,p=(window.parcels||[]).find(function(x){return x.id===window.selId;})||(window.parcels||[])[0],imgs=null;
-  try{if(p&&window.jspdf&&window.html2canvas&&window.indexedDB){var rec=await readRec(String(p.id));
-      if(rec&&rec.veri&&rec.veri.onayli&&rec.gorseller&&rec.gorseller.length)imgs=await render(rec);}}
-  catch(e){imgs=null;ntf('⚠ İmar sayfaları eklenemedi, standart PDF üretiliyor: '+e.message,'err');}
-  if(!imgs)return o.apply(self,args);
-  var OJ=window.jspdf.jsPDF,used=false;
-  function W(){var d=new (Function.prototype.bind.apply(OJ,[null].concat([].slice.call(arguments))))(),sv=d.save;
-    d.save=function(){if(!used){used=true;try{imgs.forEach(function(u){d.addPage();d.addImage(u,'JPEG',0,0,210,297);});}catch(e){ntf('⚠ İmar sayfaları PDF\'e eklenemedi: '+e.message,'err');}}return sv.apply(d,arguments);};return d;}
-  W.prototype=OJ.prototype;W.API=OJ.API;
-  try{window.jspdf.jsPDF=W;}catch(e){}
-  if(window.jspdf.jsPDF!==W){ntf('⚠ İmar sayfaları eklenemedi, standart PDF üretiliyor','err');return o.apply(self,args);}
-  try{return await o.apply(self,args);}finally{window.jspdf.jsPDF=OJ;}
-};
-})();
-</script>
-<script id="imar-3d-poi">
-/* İmar çevre verisi köprüsü (yalnızca ekleme): imar-3d.html açılırken şablon modülünün GERÇEK yerlerini (OSM/Overpass, Nominatim, OSRM süre) arka planda çözer
-   ve 'imar3d.pois' anahtarına yazar. Yer bulunamazsa hiçbir şey yazılmaz → imar modülü POI sahnesini atlar. Veri uydurulmaz; koordinatsız yer yazılmaz. */
-(function(){
-  var o=window.openImar3D;if(typeof o!=='function')return;
-  window.openImar3D=function(){
-    var r=o.apply(this,arguments);
-    try{
-      var p=window.DP&&DP.cur&&DP.cur();
-      if(!p||typeof tplResolvePlaces!=='function'||typeof getCenter!=='function')return r;
-      var c=null;try{c=getCenter(p);}catch(e){}if(!c||c.lat==null)return r;
-      var kill=new Promise(function(ok){setTimeout(function(){ok(null);},120000);});
-      Promise.race([tplResolvePlaces(p,c),kill]).then(function(pl){
-        if(!pl||!pl.length)return;
-        var out=pl.filter(function(x){return x&&isFinite(x.lat)&&isFinite(x.lng)&&x.name;}).map(function(x){
-          return {ad:String(x.name).slice(0,40),kat:x.type,lat:x.lat,lng:x.lng,mesafeM:Math.round(x.d0),
-            sureDk:(x.route&&x.route.s!=null)?Math.max(1,Math.round(x.route.s/60)):null,rotaTipi:(x.route&&x.route.s!=null)?'araç':'',
-            kaynak:(x.ai?'AI adı + Nominatim doğrulaması':'OSM (Overpass/Nominatim)')+((x.route&&x.route.s!=null)?' · OSRM süre':'')};});
-        if(out.length)localStorage.setItem('imar3d.pois',JSON.stringify({t:Date.now(),parselId:p.id,pois:out}));
-      }).catch(function(){});
-    }catch(e){}
-    return r;
-  };
-})();
-</script>
-<script id="imar-pdf-addon2">
-/* İmar PDF eki 2 (yalnızca ekleme): imar-3d.html'in 'ek:<parselId>' kaydı varsa PDF sonuna "Plan Notu, Kotlar ve Kesit" ve "Çevre ve Erişim" sayfalarını ekler.
-   Kayıt yoksa doPDF hiç değişmez. Her imar değerinin kaynağı yazılır; belge görseli gömülmez; hata olursa standart PDF üretilir. */
-(function(){
-'use strict';
-var o=window.doPDF;if(typeof o!=='function')return;
-var IB='Örnek yapılaşma simülasyonudur. Bağlayıcı değildir; resmî imar durumu belgesi esastır.';
-function fm(v,d){if(v==null||isNaN(v))return '—';var k=Math.pow(10,d==null?1:d);return (Math.round(v*k)/k).toString().replace('.',',');}
-function getRec(key){return new Promise(function(ok){try{var rq=indexedDB.open('imar3d',1);
-  rq.onupgradeneeded=function(){if(!rq.result.objectStoreNames.contains('sonuc'))rq.result.createObjectStore('sonuc');};
-  rq.onerror=function(){ok(null);};
-  rq.onsuccess=function(){var db=rq.result;try{if(!db.objectStoreNames.contains('sonuc')){db.close();ok(null);return;}
-    var g=db.transaction('sonuc','readonly').objectStore('sonuc').get(key);g.onsuccess=function(){db.close();ok(g.result||null);};g.onerror=function(){db.close();ok(null);};}catch(e){ok(null);}};
-  }catch(e){ok(null);}});}
-var CSS='.ip{width:794px;height:1123px;box-sizing:border-box;padding:40px 44px;background:#fff;color:#0d2247;font:13px Nunito,Arial,sans-serif;position:relative;overflow:hidden}'+
- '.ip h1{margin:0 0 4px;font-size:22px;color:#0d2247;border-bottom:3px solid #b8932a;padding-bottom:6px}.ip h2{font-size:15px;margin:14px 0 6px;color:#0d2247}'+
- '.ip table{width:100%;border-collapse:collapse;font-size:11.5px}.ip th{text-align:left;background:#f1f5f9;padding:4px 7px;border:1px solid #e2e8f0}.ip td{padding:4px 7px;border:1px solid #e2e8f0}'+
- '.ip .r{display:inline-block;padding:1px 7px;border-radius:9px;font-size:10px;font-weight:800;color:#fff;background:#065f46;margin-left:6px}.ip .r.v{background:#92400e}'+
- '.ip .ft{position:absolute;left:44px;right:44px;bottom:26px;border-top:2px solid #b8932a;padding-top:6px;font-size:10.5px;color:#92400e;font-weight:700}'+
- '.ip img.k{width:100%;display:block;border:1px solid #cbd5e1}.ip .q{font-size:11.5px;font-style:italic;border-left:3px solid #b8932a;padding:3px 8px;margin:4px 0;background:#fffbeb}.ip .n{font-size:11px;color:#92400e;margin:4px 0}'+
- '.ip .st{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}.ip .st img{width:100%;border:1px solid #cbd5e1}.ip .st span{font-size:10px;color:#475569}';
-function ft(ek,n){return '<div class="ft">'+esc(IB)+(ek.belge&&ek.belge.tarih?' · Belge tarihi: '+esc(ek.belge.tarih):'')+' · İmar eki '+n+'</div>';}
-function pages(ek,ana){var b=ek.belge||{},ad=b.ad||'belge adı girilmedi',tr=b.tarih||'tarih girilmedi',kk=ek.kot||{},pl=ek.plan||{},out=[],
-  hd='<div style="font-size:11px;color:#64748b">TURYAP QUEEN · İMAR EKİ · Yakalama: '+esc(new Date(ek.t).toLocaleDateString('tr-TR'))+'</div>',src=esc(ad)+' / '+esc(tr);
-  var hbz={yol:'yol kotuna göre',zemin:'zemine göre',plan:'plan notuna göre'}[kk.hmaxBaz]||'belirtilmedi (varsayılmadı)',pn=(kk.noktalar||[]),fark=(kk.egimBelge!=null&&kk.egimDem!=null)?Math.abs(kk.egimBelge-kk.egimDem):null,
-    fark2=(kk.egimBelge!=null&&kk.egimHorn!=null)?Math.abs(kk.egimBelge-kk.egimHorn):null;
-  var hasA=ek.kesit||(pl.ozet&&pl.ozet.length)||(pl.alintilar&&pl.alintilar.length)||pn.length||kk.yolKotu!=null||kk.sifirKotu!=null;
-  if(hasA){var h='<div class="ip">'+hd+'<h1>Plan Notu, Kotlar ve Kesit</h1><h2>Plan notu (kaynak: '+src+')</h2>';
-    if(pl.ozet&&pl.ozet.length)h+='<table>'+pl.ozet.map(function(s){return '<tr><td>'+esc(s)+'<span class="r">belge ✅</span></td></tr>';}).join('')+'</table>';
-    if(pl.alintilar&&pl.alintilar.length)h+='<h2>Belgeden aynen alıntılar</h2>'+pl.alintilar.slice(0,3).map(function(q){return '<div class="q">“'+esc(q)+'”</div>';}).join('');
-    h+='<h2>Kotlar</h2><table><tr><th>Yol kotu</th><td>'+(kk.yolKotu!=null?fm(kk.yolKotu,2)+' m<span class="r">belge ✅</span>':'belgede yok')+'</td></tr><tr><th>±0,00 kotu</th><td>'+(kk.sifirKotu!=null?fm(kk.sifirKotu,2)+' m<span class="r">belge ✅</span>':'belgede yok')+'</td></tr>'+
-      '<tr><th>Hmax ölçü tabanı</th><td>'+esc(hbz)+'</td></tr>'+(pn.length?'<tr><th>Parsel kotları</th><td>'+pn.map(function(q){return 'Köşe '+q.no+': '+fm(q.kot,2)+' m';}).join(' · ')+'<span class="r">belge ✅</span></td></tr>':'')+
-      '<tr><th>Eğim (belge kotları)</th><td>'+(kk.egimBelge!=null?'%'+fm(kk.egimBelge,1):'—')+'</td></tr><tr><th>Eğim (DEM, yalnızca karşılaştırma)</th><td>'+(kk.egimDem!=null?'%'+fm(kk.egimDem,1):'—')+'</td></tr><tr><th>Eğim (ana uygulama, Horn)</th><td>'+(kk.egimHorn!=null?'%'+fm(kk.egimHorn,1):'—')+'</td></tr></table>';
-    if((fark!=null&&fark>5)||(fark2!=null&&fark2>5))h+='<p class="n">⚠ Kaynaklar tutarsız (fark > 5 puan). Belge öncelikli; kullanıcı kararı: '+esc(kk.egimKaynak==='dem'?'DEM':'belge')+'.</p>';
-    if(!pn.length&&kk.yolKotu==null&&kk.sifirKotu==null)h+='<p class="n">Kot belgede yok; DEM ≈90 m çözünürlüklü olduğundan kullanılmadı, zemin düz kabul edildi.</p>';
-    if(ek.kesit)h+='<h2>Kot kesiti</h2><img class="k" src="'+ek.kesit+'">';
-    out.push(h+ft(ek,'ek-1')+'</div>');}
-  var hasB=ek.cevre||(ek.poi&&ek.poi.length);
-  if(hasB){var h2='<div class="ip">'+hd+'<h1>Çevre ve Erişim</h1>';
-    if(ek.cevre)h2+='<img class="k" src="'+ek.cevre+'" style="margin-top:8px">';
-    if(ek.poi&&ek.poi.length)h2+='<h2>Önemli yerler</h2><table><tr><th>Yer</th><th>Tür</th><th>Mesafe</th><th>Süre</th><th>Kaynak</th></tr>'+ek.poi.map(function(q){return '<tr><td>'+esc(q.ad)+'</td><td>'+esc(q.kat)+'</td><td>'+(q.mesafeM>=1000?fm(q.mesafeM/1000,1)+' km':fm(q.mesafeM,0)+' m')+'</td><td>'+(q.sureDk!=null?q.sureDk+' dk'+(q.rotaTipi?' ('+esc(q.rotaTipi)+')':''):'—')+'</td><td>'+esc(q.kaynak||'—')+'</td></tr>';}).join('')+'</table>';
-    if(ana&&ana.serit&&ana.serit.length)h2+='<h2>360° çevre şeridi</h2><div class="st">'+ana.serit.slice(0,8).map(function(a){return '<div><img src="'+a.u+'"><span>Bakış yönü '+esc(a.ad)+'</span></div>';}).join('')+'</div>';
-    out.push(h2+ft(ek,'ek-2')+'</div>');}
-  return out;}
-function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-async function render(list){var host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;z-index:-1';host.innerHTML='<style>'+CSS+'</style>'+list.join('');document.body.appendChild(host);
-  try{if(document.fonts&&document.fonts.ready)await document.fonts.ready;var els=host.querySelectorAll('.ip'),out=[],i,cv;
-    for(i=0;i<els.length;i++){cv=await html2canvas(els[i],{scale:2,useCORS:true,backgroundColor:'#ffffff',logging:false});out.push(cv.toDataURL('image/jpeg',.9));}return out;}finally{host.remove();}}
-window.doPDF=async function(){
-  var self=this,args=arguments,p=(window.parcels||[]).find(function(x){return x.id===window.selId;})||(window.parcels||[])[0],imgs=null;
-  try{if(p&&window.jspdf&&window.html2canvas&&window.indexedDB){var ek=await getRec('ek:'+String(p.id));
-      if(ek&&ek.onayli){var ana=await getRec(String(p.id)),list=pages(ek,ana&&ana.veri&&ana.veri.onayli?ana:null);if(list.length)imgs=await render(list);}}}
-  catch(e){imgs=null;try{ntf('⚠ İmar ek sayfaları eklenemedi, standart PDF üretiliyor: '+e.message,'err');}catch(x){}}
-  if(!imgs||!imgs.length)return o.apply(self,args);
-  var OJ=window.jspdf.jsPDF,used=false;
-  function W(){var d=new (Function.prototype.bind.apply(OJ,[null].concat([].slice.call(arguments))))(),sv=d.save;
-    d.save=function(){if(!used){used=true;try{imgs.forEach(function(u){d.addPage();d.addImage(u,'JPEG',0,0,210,297);});}catch(e){try{ntf('⚠ İmar ek sayfaları PDF\'e eklenemedi: '+e.message,'err');}catch(x){}}}return sv.apply(d,arguments);};return d;}
-  W.prototype=OJ.prototype;W.API=OJ.API;
-  try{window.jspdf.jsPDF=W;}catch(e){}
-  if(window.jspdf.jsPDF!==W)return o.apply(self,args);
-  try{return await o.apply(self,args);}finally{window.jspdf.jsPDF=OJ;}
 };
 })();
 </script>
